@@ -13,6 +13,7 @@ TOPIC_HASHTAGS = {
     "gta6": ["#GTA6", "#GTA6Game", "#ViceCity", "#RockstarGames", "#GTA6Clips", "#Gaming", "#Shorts", "#Reels"],
     "podcast": ["#Podcast", "#PodcastClips", "#Clips", "#Viral", "#Motivation", "#Shorts", "#Reels"],
     "fanvue_lucia": ["#GTA6", "#GTAVI", "#Lucia", "#Gaming", "#GTA6Edits", "#Reels", "#Shorts"],
+    "gattouz_1win": ["#GTA6", "#GTAVI", "#ViceCity", "#Gattouz", "#Kick", "#Gaming", "#Reels", "#ad"],
 }
 
 FANVUE_COMMENT_CTAS = [
@@ -69,6 +70,15 @@ def build_post_metadata(
             + "\n".join(f"   - {c}" for c in FANVUE_COMMENT_CTAS)
             + f"\n2. Instagram Bio Link: {FANVUE_IG_BIO_LINK}\n"
             "3. Submit link on Content Rewards within 30 minutes of posting.\n"
+        )
+
+    elif tkey == "gattouz_1win":
+        extra_notes = (
+            "\n--- GATTOUZ x GTA VI x 1WIN CAMPAIGN CHECKLIST ---\n"
+            "1. Post on TikTok or Instagram Reels ONLY (public gaming/streaming/comedy account, comments & likes ON).\n"
+            "2. Confirm original 1WIN branding stays clearly visible & unobstructed for the whole clip.\n"
+            "3. Tag Gattouz's official account and include sponsorship disclosure (#ad / paid partnership where applicable).\n"
+            "4. Submit the direct public post link in the Whop campaign and keep live at least 7 days.\n"
         )
 
     meta_path = clip_path.with_suffix(".post.json")

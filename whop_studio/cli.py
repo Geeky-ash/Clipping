@@ -35,10 +35,12 @@ def main() -> None:
         choices=["split_kick", "blur_badge", "dual_cam_overlay", "podcast_split", "fanvue_blackbars", "fanvue_vs"],
         help="Visual layout preset",
     )
-    parser.add_argument("--topic", default="gta6", choices=["gta6", "podcast", "fanvue_lucia"], help="Content category")
+    parser.add_argument("--topic", default="gta6", choices=["gta6", "podcast", "fanvue_lucia", "gattouz_1win"], help="Content category")
     parser.add_argument("--start", type=float, default=None, help="Clip start time in seconds")
     parser.add_argument("--end", type=float, default=None, help="Clip end time in seconds")
     parser.add_argument("--hook", default="", help="Hook headline text overlay")
+    parser.add_argument("--subhook", default="", help="Optional outlined reaction line above the pill hook (with --hook-below-seam)")
+    parser.add_argument("--hook-below-seam", action="store_true", help="Place hook below the CTA seam bar so top webcam/1WIN branding is 100% unobstructed")
     parser.add_argument("--hook-style", default="auto", choices=["auto", "pill", "outline", "callout", "clean"])
     parser.add_argument("--callout", default="", help="Bottom line / callout text")
     parser.add_argument("--cta-badge", default="KICK", help="Seam badge text (e.g. KICK, TWITCH, WHOP)")
@@ -47,6 +49,7 @@ def main() -> None:
     parser.add_argument("--logo-pos", default="top-right", choices=["top-right", "top-left", "bottom-right", "bottom-left"])
     parser.add_argument("--cam-box", default="auto", help="Primary cam/speaker crop x,y,w,h (px or 0..1) or auto")
     parser.add_argument("--cam2-box", default="", help="Secondary cam/speaker crop x,y,w,h (px or 0..1)")
+    parser.add_argument("--game-box", default="", help="Optional gameplay crop x,y,w,h to exclude corner webcam")
     parser.add_argument("--pip-video", type=Path, default=None, help="Second video (PiP for blur_badge or bottom clip for fanvue_vs)")
     parser.add_argument("--endcard", default="auto", help="Path to 3s end card MP4, 'auto' (enabled for fanvue_*), or 'none'")
     parser.add_argument("--endcard-y", type=int, default=0, help="Vertical offset in px for Screen-blended end card")
@@ -112,6 +115,8 @@ def main() -> None:
         end=args.end,
         hook=args.hook,
         hook_style=args.hook_style,
+        subhook=args.subhook,
+        hook_below_seam=args.hook_below_seam,
         callout=args.callout,
         cta_badge=args.cta_badge,
         cta_handle=args.cta_handle,
@@ -119,6 +124,7 @@ def main() -> None:
         logo_pos=args.logo_pos,
         cam_box=args.cam_box,
         cam2_box=args.cam2_box,
+        game_box=args.game_box,
         pip_video=args.pip_video,
         endcard_path=endcard_path,
         endcard_y=args.endcard_y,

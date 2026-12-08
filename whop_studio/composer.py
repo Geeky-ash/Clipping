@@ -28,6 +28,8 @@ class ClipSpec:
     end: float | None = None
     hook: str = ""
     hook_style: str = "auto"  # auto | pill | outline | callout | clean
+    subhook: str = ""
+    hook_below_seam: bool = False
     callout: str = ""
     cta_badge: str = "KICK"
     cta_handle: str = ""
@@ -35,6 +37,7 @@ class ClipSpec:
     logo_pos: str = "top-right"
     cam_box: str = "auto"  # auto | x,y,w,h (normalized 0..1 or pixels)
     cam2_box: str = ""
+    game_box: str = ""  # optional explicit gameplay crop x,y,w,h to exclude original corner cam
     pip_video: Path | None = None
     endcard_path: Path | None = None
     endcard_y: int = 0
@@ -176,7 +179,13 @@ def render_clip(spec: ClipSpec) -> Path:
             filters.append("[0:v]split=2[vcam_src][vgame_src]")
             filters.append(f"[vcam_src]crop={cw}:{ch}:{cx}:{cy}[vcam_crop]")
             filters.append(_crop_cover("vcam_crop", "vcam", 1080, 860))
-            filters.append(_crop_cover("vgame_src", "vgame", 1080, 950))
+            gbox = _parse_box(spec.game_box, src_w, src_h) if spec.game_box else None
+            if gbox:
+                gx, gy, gw, gh = gbox
+                filters.append(f"[vgame_src]crop={gw}:{gh}:{gx}:{gy}[vgame_crop]")
+                filters.append(_crop_cover("vgame_crop", "vgame", 1080, 950))
+            else:
+                filters.append(_crop_cover("vgame_src", "vgame", 1080, 950))
 
             cta_png = tmp_dir / "cta.png"
             render_cta_bar(
@@ -195,15 +204,28 @@ def render_clip(spec: ClipSpec) -> Path:
             if spec.hook:
                 hook_png = tmp_dir / "hook.png"
                 hstyle = "pill" if spec.hook_style == "auto" else spec.hook_style
-                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=42)
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=40)
                 hook_h = Image.open(hook_png).height
                 h_idx = 1 + len(extra_inputs)
                 extra_inputs.append(hook_png)
-                y_pos = max(40, 860 - hook_h + 18)
+                if spec.hook_below_seam:
+                    sub_offset = 0
+                    if spec.subhook:
+                        sh_png = tmp_dir / "subhook.png"
+                        render_hook_card(spec.subhook, sh_png, style="outline", font_size=42, stroke_width=7)
+                        sh_h = Image.open(sh_png).height
+                        sh_idx = 1 + len(extra_inputs)
+                        extra_inputs.append(sh_png)
+                        filters.append(f"[{cur}][{sh_idx}:v]overlay=0:978[with_subhook]")
+                        cur = "with_subhook"
+                        sub_offset = sh_h + 4
+                    y_pos = 978 + sub_offset
+                else:
+                    y_pos = max(40, 860 - hook_h + 18)
                 filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}[with_hook]")
                 cur = "with_hook"
 
-            sub_pos_y = 1480
+            sub_pos_y = 1540 if spec.hook_below_seam else 1480
 
         elif spec.preset == "podcast_split":
             b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
