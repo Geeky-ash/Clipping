@@ -38,6 +38,7 @@ Clipping/
 │   └── publish.py          # YouTube/IG metadata generator & Postiz API uploader
 ├── scripts/
 │   ├── setup.ps1           # One-shot Windows bootstrapper (PeakCut, OpenShorts, venvs, models)
+│   ├── install-skills.ps1  # Installs video/animation/3D agent skills into ~/.agents/skills
 │   ├── download_raw.ps1    # yt-dlp raw video & stream VOD slice downloader
 │   ├── clip-whop.ps1       # Wrapper for whop_studio.cli
 │   ├── start-peakcut.ps1   # Launch PeakCut dashboard (http://127.0.0.1:8765)
@@ -147,6 +148,18 @@ cd E:\Clipping
 
 ### 4. Schedule / Publish with Postiz (Optional)
 Set `POSTIZ_API_KEY` (and `POSTIZ_URL` if self-hosted) and pass `--postiz-ids "yt_id,ig_id"` and `--schedule "2026-12-09T18:00:00Z"` to `clip-whop.ps1`. Every render also saves `.caption.txt` and `.post.json` next to the output MP4.
+
+---
+
+## Agent Skills (`install-skills.ps1`)
+
+Install all video-production, motion-graphics, and 3D agent skills into `~/.agents/skills` in one command:
+
+```powershell
+.\scripts\install-skills.ps1
+```
+
+Includes upstream skill packs from [FrameJam](https://github.com/moritzkremb/framejam), [OpenMontage](https://github.com/OpenMontageInc/OpenMontage), [Hypit](https://github.com/hypit-ai/hypit), and [Hyperframes](https://github.com/heygen-com/hyperframes), plus workspace skills in `.agents/skills/` for [Motion Canvas](https://github.com/motion-canvas/motion-canvas), [Manim (3b1b)](https://github.com/3b1b/manim), and [MCP for Blender](https://github.com/ahujasid/mcp-for-blender).
 
 ---
 
