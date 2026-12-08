@@ -1,0 +1,54 @@
+# Virtual environments & caches
+.venv/
+**/.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Node
+node_modules/
+**/node_modules/
+dist/
+
+# Secrets & environment
+.env
+**/.env
+*.key
+*.pem
+secrets/
+
+# Cloned upstream engines (installed via scripts/setup.ps1)
+peakcut/
+openshorts/
+
+# Media, models & logs
+raw/*
+!raw/gta6/
+raw/gta6/*
+!raw/gta6/.gitkeep
+!raw/podcasts/
+raw/podcasts/*
+!raw/podcasts/.gitkeep
+
+output/*
+!output/gta6/
+output/gta6/*
+!output/gta6/.gitkeep
+!output/podcasts/
+output/podcasts/*
+!output/podcasts/.gitkeep
+
+assets/logos/*
+!assets/logos/.gitkeep
+
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.wav
+*.mp3
+*.log
+*.sqlite
+*.db
+.DS_Store
+Thumbs.db

@@ -1,0 +1,339 @@
+"""FFmpeg + NVENC 9:16 compositor for Whop Content Rewards (GTA 6 & Podcast presets)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
+
+from .cards import render_cta_bar, render_hook_card
+from .subtitles import WordToken, write_word_pop_ass
+
+PEAKCUT_DIR = Path(__file__).resolve().parent.parent / "peakcut"
+
+
+@dataclass
+class ClipSpec:
+    input_path: Path
+    output_path: Path
+    preset: str = "split_kick"  # split_kick | blur_badge | dual_cam_overlay | podcast_split
+    start: float | None = None
+    end: float | None = None
+    hook: str = ""
+    hook_style: str = "auto"  # auto | pill | outline | callout
+    callout: str = ""
+    cta_badge: str = "KICK"
+    cta_handle: str = ""
+    logo_path: Path | None = None
+    logo_pos: str = "top-right"
+    cam_box: str = "auto"  # auto | x,y,w,h (normalized 0..1 or pixels)
+    cam2_box: str = ""
+    pip_video: Path | None = None
+    subtitles: bool = True
+    words: list[WordToken] | None = None
+    encoder: str = "auto"  # auto | nvenc | libx264
+    crf: int = 20
+    fps: int = 30
+
+
+def probe_video(path: Path) -> tuple[int, int, float]:
+    """Return (width, height, duration_sec) for a video file."""
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height:format=duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    info = json.loads(proc.stdout)
+    stream = info["streams"][0]
+    w = int(stream["width"])
+    h = int(stream["height"])
+    dur = float(info.get("format", {}).get("duration") or 0.0)
+    return w, h, dur
+
+
+def has_nvenc() -> bool:
+    """Test whether h264_nvenc actually initializes on this machine."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:d=0.1",
+                "-c:v",
+                "h264_nvenc",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _parse_box(box_str: str, src_w: int, src_h: int) -> tuple[int, int, int, int] | None:
+    if not box_str or box_str in ("none", "off"):
+        return None
+    parts = [float(p.strip()) for p in box_str.split(",")]
+    if len(parts) != 4:
+        return None
+    x, y, w, h = parts
+    if all(0.0 <= v <= 1.0 for v in (x, y, w, h)) and w <= 1.0 and h <= 1.0:
+        return int(x * src_w), int(y * src_h), max(32, int(w * src_w)), max(32, int(h * src_h))
+    return int(x), int(y), int(w), int(h)
+
+
+def detect_facecam_box(video_path: Path, src_w: int, src_h: int) -> tuple[int, int, int, int]:
+    """Use PeakCut's facecam detector if available, else fall back to top-left corner box."""
+    try:
+        if str(PEAKCUT_DIR) not in sys.path:
+            sys.path.insert(0, str(PEAKCUT_DIR))
+        from studio import facecam  # type: ignore
+
+        found = facecam.detect(str(video_path))
+        if isinstance(found, dict) and found.get("conf", 0) >= 0.35:
+            return int(found["x"]), int(found["y"]), int(found["w"]), int(found["h"])
+    except Exception:
+        pass
+    # Sensible default: top-left 28% webcam corner
+    return 0, 0, int(src_w * 0.28), int(src_h * 0.32)
+
+
+def _crop_cover(label_in: str, label_out: str, target_w: int, target_h: int) -> str:
+    """Scale and center-crop a stream to exactly target_w x target_h."""
+    return (
+        f"[{label_in}]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+        f"crop={target_w}:{target_h}:(iw-{target_w})/2:(ih-{target_h})/2,setsar=1[{label_out}]"
+    )
+
+
+def render_clip(spec: ClipSpec) -> Path:
+    """Render a 1080x1920 vertical clip matching the chosen Whop Content Rewards preset."""
+    src_w, src_h, total_dur = probe_video(spec.input_path)
+    spec.output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    use_nvenc = spec.encoder == "nvenc" or (spec.encoder == "auto" and has_nvenc())
+
+    with tempfile.TemporaryDirectory(prefix="whop_") as tmp:
+        tmp_dir = Path(tmp)
+        input_args: list[str] = []
+        if spec.start is not None and spec.start > 0:
+            input_args += ["-ss", f"{spec.start:.3f}"]
+        input_args += ["-i", str(spec.input_path)]
+        if spec.end is not None and spec.end > 0:
+            dur = spec.end - (spec.start or 0.0)
+            if dur > 0:
+                input_args += ["-t", f"{dur:.3f}"]
+
+        extra_inputs: list[Path] = []
+        filters: list[str] = []
+
+        if spec.preset == "split_kick":
+            # Top 860px facecam, 110px CTA seam bar, Bottom 950px gameplay
+            if spec.cam_box == "auto":
+                cx, cy, cw, ch = detect_facecam_box(spec.input_path, src_w, src_h)
+            else:
+                parsed = _parse_box(spec.cam_box, src_w, src_h)
+                cx, cy, cw, ch = parsed if parsed else (0, 0, int(src_w * 0.28), int(src_h * 0.32))
+
+            filters.append("[0:v]split=2[vcam_src][vgame_src]")
+            filters.append(f"[vcam_src]crop={cw}:{ch}:{cx}:{cy}[vcam_crop]")
+            filters.append(_crop_cover("vcam_crop", "vcam", 1080, 860))
+            filters.append(_crop_cover("vgame_src", "vgame", 1080, 950))
+
+            cta_png = tmp_dir / "cta.png"
+            render_cta_bar(
+                spec.cta_handle or "KICK.COM/CREATOR",
+                cta_png,
+                width=1080,
+                height=110,
+                badge_text=spec.cta_badge,
+            )
+            cta_idx = 1 + len(extra_inputs)
+            extra_inputs.append(cta_png)
+            filters.append(f"[{cta_idx}:v]format=rgba[vcta]")
+            filters.append("[vcam][vcta][vgame]vstack=inputs=3[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "pill" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=42)
+                hook_h = Image.open(hook_png).height
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                y_pos = max(40, 860 - hook_h + 18)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}[with_hook]")
+                cur = "with_hook"
+
+            sub_pos_y = 1480
+
+        elif spec.preset == "podcast_split":
+            # Top 960px speaker 1 (left half), Bottom 960px speaker 2 (right half)
+            b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
+            b2 = _parse_box(spec.cam2_box, src_w, src_h) if spec.cam2_box else None
+            x1, y1, w1, h1 = b1 or (0, 0, src_w // 2, src_h)
+            x2, y2, w2, h2 = b2 or (src_w // 2, 0, src_w // 2, src_h)
+            filters.append("[0:v]split=2[s1_in][s2_in]")
+            filters.append(f"[s1_in]crop={w1}:{h1}:{x1}:{y1}[s1_crop]")
+            filters.append(f"[s2_in]crop={w2}:{h2}:{x2}:{y2}[s2_crop]")
+            filters.append(_crop_cover("s1_crop", "s1", 1080, 960))
+            filters.append(_crop_cover("s2_crop", "s2", 1080, 960))
+            filters.append("[s1][s2]vstack=inputs=2[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "pill" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=44)
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:90[with_hook]")
+                cur = "with_hook"
+
+            sub_pos_y = 960  # right on the seam!
+
+        elif spec.preset == "dual_cam_overlay":
+            # Full-frame 9:16 scene + top-left & top-right facecams + hook + callout
+            filters.append(_crop_cover("0:v", "base_scene", 1080, 1920))
+            cur = "base_scene"
+            b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
+            b2 = _parse_box(spec.cam2_box, src_w, src_h) if spec.cam2_box else None
+            if b1:
+                x1, y1, w1, h1 = b1
+                filters.append(f"[0:v]crop={w1}:{h1}:{x1}:{y1},scale=420:320:force_original_aspect_ratio=increase,crop=420:320[c1]")
+                filters.append(f"[{cur}][c1]overlay=28:54[after_c1]")
+                cur = "after_c1"
+            if b2:
+                x2, y2, w2, h2 = b2
+                filters.append(f"[0:v]crop={w2}:{h2}:{x2}:{y2},scale=420:320:force_original_aspect_ratio=increase,crop=420:320[c2]")
+                filters.append(f"[{cur}][c2]overlay=1080-420-28:54[after_c2]")
+                cur = "after_c2"
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "outline" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=48)
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:1150[with_hook]")
+                cur = "with_hook"
+            if spec.callout:
+                call_png = tmp_dir / "callout.png"
+                render_hook_card(spec.callout, call_png, style="callout", font_family="archivo", font_size=64)
+                c_idx = 1 + len(extra_inputs)
+                extra_inputs.append(call_png)
+                filters.append(f"[{cur}][{c_idx}:v]overlay=0:1510[with_call]")
+                cur = "with_call"
+            sub_pos_y = 1420
+
+        else:  # blur_badge (matches ref1_gamebucks)
+            filters.append("[0:v]split=2[bg_src][fg_src]")
+            filters.append(
+                "[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920:(iw-1080)/2:(ih-1920)/2,gblur=sigma=36,eq=brightness=-0.05,setsar=1[bg]"
+            )
+            fg_h = 840
+            filters.append(
+                f"[fg_src]scale=1080:{fg_h}:force_original_aspect_ratio=decrease,setsar=1[fg]"
+            )
+            filters.append("[bg][fg]overlay=(W-w)/2:(H-h)/2[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "outline" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_family="archivo", font_size=74)
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:430[with_hook]")
+                cur = "with_hook"
+
+            if spec.pip_video and spec.pip_video.exists():
+                p_idx = 1 + len(extra_inputs)
+                extra_inputs.append(spec.pip_video)
+                filters.append(f"[{p_idx}:v]scale=280:-2[vpip]")
+                filters.append(f"[{cur}][vpip]overlay=36:1040[with_pip]")
+                cur = "with_pip"
+
+            sub_pos_y = 1520
+
+        # Optional corner Whop / channel logo watermark on any preset
+        if spec.logo_path and spec.logo_path.exists():
+            l_idx = 1 + len(extra_inputs)
+            extra_inputs.append(spec.logo_path)
+            filters.append(f"[{l_idx}:v]scale=180:-1[vlogo]")
+            pos_map = {
+                "top-right": "W-w-34:540",
+                "top-left": "34:540",
+                "bottom-right": "W-w-34:H-h-80",
+                "bottom-left": "34:H-h-80",
+            }
+            xy = pos_map.get(spec.logo_pos, pos_map["top-right"])
+            filters.append(f"[{cur}][vlogo]overlay={xy}[with_logo]")
+            cur = "with_logo"
+
+        # Word-pop ASS subtitles (copied/written into tmp_dir and loaded with bare relative filename)
+        if spec.subtitles and spec.words:
+            ass_file = tmp_dir / "subs.ass"
+            write_word_pop_ass(
+                spec.words,
+                ass_file,
+                pos_y=sub_pos_y,
+                font_size=64 if spec.preset == "podcast_split" else 68,
+            )
+            filters.append(f"[{cur}]ass=subs.ass[vout]")
+            cur = "vout"
+        else:
+            filters.append(f"[{cur}]null[vout]")
+            cur = "vout"
+
+        cmd: list[str] = ["ffmpeg", "-y", "-v", "warning", *input_args]
+        for extra in extra_inputs:
+            cmd += ["-i", str(extra)]
+
+        cmd += [
+            "-filter_complex",
+            ";".join(filters),
+            "-map",
+            f"[{cur}]",
+            "-map",
+            "0:a?",
+            "-r",
+            str(spec.fps),
+            "-pix_fmt",
+            "yuv420p",
+        ]
+        if use_nvenc:
+            cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(spec.crf), "-b:v", "0"]
+        else:
+            cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", str(spec.crf)]
+
+        cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(spec.output_path)]
+        subprocess.run(cmd, cwd=str(tmp_dir), check=True)
+
+    return spec.output_path
