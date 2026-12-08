@@ -30,6 +30,7 @@ class ClipSpec:
     hook_style: str = "auto"  # auto | pill | outline | callout | clean
     subhook: str = ""
     hook_below_seam: bool = False
+    hook_duration: float = 0.0  # 0 = entire clip; >0 = show hook only for first N seconds
     callout: str = ""
     cta_badge: str = "KICK"
     cta_handle: str = ""
@@ -44,6 +45,8 @@ class ClipSpec:
     endcard_scale: float = 1.0
     end_zoom: bool = False
     crop_y: float | None = None  # 0.0 (top) .. 1.0 (bottom), None = auto (0.22 for vertical, 0.5 for horizontal)
+    audio_boost: bool = True  # Normalize & boost audio to -14 LUFS (TikTok/Reels/Shorts standard)
+    audio_gain_db: float = 0.0  # Optional extra manual gain in dB after loudnorm
     subtitles: bool = True
     words: list[WordToken] | None = None
     encoder: str = "auto"  # auto | nvenc | libx264
@@ -204,25 +207,27 @@ def render_clip(spec: ClipSpec) -> Path:
             if spec.hook:
                 hook_png = tmp_dir / "hook.png"
                 hstyle = "pill" if spec.hook_style == "auto" else spec.hook_style
-                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=40)
+                fsize = 38 if hstyle == "outline" else 40
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=fsize, stroke_width=7)
                 hook_h = Image.open(hook_png).height
                 h_idx = 1 + len(extra_inputs)
                 extra_inputs.append(hook_png)
+                en = f":enable='lte(t,{spec.hook_duration:.2f})'" if spec.hook_duration > 0 else ""
                 if spec.hook_below_seam:
                     sub_offset = 0
                     if spec.subhook:
                         sh_png = tmp_dir / "subhook.png"
-                        render_hook_card(spec.subhook, sh_png, style="outline", font_size=42, stroke_width=7)
+                        render_hook_card(spec.subhook, sh_png, style="outline", font_size=40, stroke_width=7)
                         sh_h = Image.open(sh_png).height
                         sh_idx = 1 + len(extra_inputs)
                         extra_inputs.append(sh_png)
-                        filters.append(f"[{cur}][{sh_idx}:v]overlay=0:978[with_subhook]")
+                        filters.append(f"[{cur}][{sh_idx}:v]overlay=0:978{en}[with_subhook]")
                         cur = "with_subhook"
-                        sub_offset = sh_h + 4
+                        sub_offset = sh_h + 2
                     y_pos = 978 + sub_offset
                 else:
                     y_pos = max(40, 860 - hook_h + 18)
-                filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}[with_hook]")
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}{en}[with_hook]")
                 cur = "with_hook"
 
             sub_pos_y = 1540 if spec.hook_below_seam else 1480
@@ -464,7 +469,16 @@ def render_clip(spec: ClipSpec) -> Path:
         else:
             cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", str(spec.crf)]
 
-        cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(spec.output_path)]
+        cmd += ["-c:a", "aac", "-b:a", "192k"]
+        if spec.audio_boost or spec.audio_gain_db != 0.0:
+            af_parts: list[str] = []
+            if spec.audio_boost:
+                af_parts.append("loudnorm=I=-14:TP=-1.0:LRA=9")
+            if spec.audio_gain_db != 0.0:
+                af_parts.append(f"volume={spec.audio_gain_db:+.1f}dB")
+            af_parts.append("alimiter=limit=0.95")
+            cmd += ["-af", ",".join(af_parts)]
+        cmd += ["-movflags", "+faststart", str(spec.output_path)]
         subprocess.run(cmd, cwd=str(tmp_dir), check=True)
 
     return spec.output_path

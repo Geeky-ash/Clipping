@@ -41,6 +41,9 @@ def main() -> None:
     parser.add_argument("--hook", default="", help="Hook headline text overlay")
     parser.add_argument("--subhook", default="", help="Optional outlined reaction line above the pill hook (with --hook-below-seam)")
     parser.add_argument("--hook-below-seam", action="store_true", help="Place hook below the CTA seam bar so top webcam/1WIN branding is 100% unobstructed")
+    parser.add_argument("--hook-duration", type=float, default=0.0, help="Show hook only for first N seconds (0 = full clip)")
+    parser.add_argument("--no-audio-boost", action="store_true", help="Disable -14 LUFS loudness normalization")
+    parser.add_argument("--audio-gain-db", type=float, default=0.0, help="Extra audio gain in dB (e.g. 3.0)")
     parser.add_argument("--hook-style", default="auto", choices=["auto", "pill", "outline", "callout", "clean"])
     parser.add_argument("--callout", default="", help="Bottom line / callout text")
     parser.add_argument("--cta-badge", default="KICK", help="Seam badge text (e.g. KICK, TWITCH, WHOP)")
@@ -117,6 +120,7 @@ def main() -> None:
         hook_style=args.hook_style,
         subhook=args.subhook,
         hook_below_seam=args.hook_below_seam,
+        hook_duration=args.hook_duration,
         callout=args.callout,
         cta_badge=args.cta_badge,
         cta_handle=args.cta_handle,
@@ -131,6 +135,8 @@ def main() -> None:
         endcard_scale=args.endcard_scale,
         end_zoom=args.end_zoom,
         crop_y=args.crop_y,
+        audio_boost=not args.no_audio_boost,
+        audio_gain_db=args.audio_gain_db,
         subtitles=want_subs,
         words=words,
         encoder=args.encoder,
