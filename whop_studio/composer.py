@@ -40,6 +40,7 @@ class ClipSpec:
     endcard_y: int = 0
     endcard_scale: float = 1.0
     end_zoom: bool = False
+    crop_y: float | None = None  # 0.0 (top) .. 1.0 (bottom), None = auto (0.22 for vertical, 0.5 for horizontal)
     subtitles: bool = True
     words: list[WordToken] | None = None
     encoder: str = "auto"  # auto | nvenc | libx264
@@ -127,11 +128,12 @@ def detect_facecam_box(video_path: Path, src_w: int, src_h: int) -> tuple[int, i
     return 0, 0, int(src_w * 0.28), int(src_h * 0.32)
 
 
-def _crop_cover(label_in: str, label_out: str, target_w: int, target_h: int) -> str:
-    """Scale and center-crop a stream to exactly target_w x target_h."""
+def _crop_cover(label_in: str, label_out: str, target_w: int, target_h: int, crop_y: float = 0.5) -> str:
+    """Scale and crop a stream to exactly target_w x target_h with vertical bias crop_y (0=top, 0.5=center)."""
+    cy = max(0.0, min(1.0, float(crop_y)))
     return (
         f"[{label_in}]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-        f"crop={target_w}:{target_h}:(iw-{target_w})/2:(ih-{target_h})/2,setsar=1[{label_out}]"
+        f"crop={target_w}:{target_h}:(iw-{target_w})/2:(ih-{target_h})*{cy:.3f},setsar=1[{label_out}]"
     )
 
 
@@ -263,19 +265,20 @@ def render_clip(spec: ClipSpec) -> Path:
             # Black 1080x1920 background + centered 1080x810 wide strip + clean white top hook & bottom line
             strip_h = 810
             strip_y = (1920 - strip_h) // 2  # 555
+            cy_bias = spec.crop_y if spec.crop_y is not None else (0.22 if src_h > src_w else 0.5)
             filters.append(f"color=c=black:s=1080x1920:r={spec.fps}:d={max(1.0, clip_dur + 1.0):.3f}[bg]")
             if spec.end_zoom and clip_dur > 4.0:
                 z_start = max(0.5, clip_dur - 3.5)
                 filters.append(
                     f"[0:v]scale=1360:1020:force_original_aspect_ratio=increase,"
-                    f"crop=1360:1020:(iw-1360)/2:(ih-1020)/2,"
+                    f"crop=1360:1020:(iw-1360)/2:(ih-1020)*{cy_bias:.3f},"
                     f"crop='if(gte(t,{z_start:.2f}),iw/(1+0.18*min(1,(t-{z_start:.2f})/3.0)),iw)'"
                     f":'if(gte(t,{z_start:.2f}),ih/(1+0.18*min(1,(t-{z_start:.2f})/3.0)),ih)'"
-                    f":(iw-ow)/2:(ih-oh)/2,"
+                    f":(iw-ow)/2:(ih-oh)*{cy_bias:.3f},"
                     f"scale=1080:{strip_h},setsar=1[fg]"
                 )
             else:
-                filters.append(_crop_cover("0:v", "fg", 1080, strip_h))
+                filters.append(_crop_cover("0:v", "fg", 1080, strip_h, crop_y=cy_bias))
             filters.append(f"[bg][fg]overlay=0:{strip_y}:shortest=1[base]")
             cur = "base"
 

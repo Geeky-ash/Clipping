@@ -52,6 +52,7 @@ def main() -> None:
     parser.add_argument("--endcard-y", type=int, default=0, help="Vertical offset in px for Screen-blended end card")
     parser.add_argument("--endcard-scale", type=float, default=1.0, help="Scale factor for end card (e.g. 0.85)")
     parser.add_argument("--end-zoom", action="store_true", help="Subtle 1.18x zoom-in over the last 3.5s (fanvue_blackbars)")
+    parser.add_argument("--crop-y", type=float, default=None, help="Vertical crop bias 0.0 (top) .. 1.0 (bottom)")
     parser.add_argument("--subs", action="store_true", help="Force-enable burned-in word-pop captions")
     parser.add_argument("--no-subs", action="store_true", help="Disable burned-in word-pop captions")
     parser.add_argument("--words-json", type=Path, default=None, help="Precomputed word timestamps JSON")
@@ -123,6 +124,7 @@ def main() -> None:
         endcard_y=args.endcard_y,
         endcard_scale=args.endcard_scale,
         end_zoom=args.end_zoom,
+        crop_y=args.crop_y,
         subtitles=want_subs,
         words=words,
         encoder=args.encoder,
