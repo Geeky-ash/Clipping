@@ -1,10 +1,8 @@
-"""FFmpeg + NVENC 9:16 compositor for Whop Content Rewards (GTA 6 & Podcast presets)."""
+"""FFmpeg + NVENC 9:16 compositor for Whop Content Rewards (GTA 6, Fanvue AI Lucia & Podcast presets)."""
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,18 +14,20 @@ from PIL import Image
 from .cards import render_cta_bar, render_hook_card
 from .subtitles import WordToken, write_word_pop_ass
 
-PEAKCUT_DIR = Path(__file__).resolve().parent.parent / "peakcut"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+PEAKCUT_DIR = ROOT_DIR / "peakcut"
+DEFAULT_FANVUE_ENDCARD = ROOT_DIR / "assets" / "endcards" / "creatorinseconds_endcard.mp4"
 
 
 @dataclass
 class ClipSpec:
     input_path: Path
     output_path: Path
-    preset: str = "split_kick"  # split_kick | blur_badge | dual_cam_overlay | podcast_split
+    preset: str = "split_kick"  # split_kick | blur_badge | dual_cam_overlay | podcast_split | fanvue_blackbars | fanvue_vs
     start: float | None = None
     end: float | None = None
     hook: str = ""
-    hook_style: str = "auto"  # auto | pill | outline | callout
+    hook_style: str = "auto"  # auto | pill | outline | callout | clean
     callout: str = ""
     cta_badge: str = "KICK"
     cta_handle: str = ""
@@ -36,6 +36,10 @@ class ClipSpec:
     cam_box: str = "auto"  # auto | x,y,w,h (normalized 0..1 or pixels)
     cam2_box: str = ""
     pip_video: Path | None = None
+    endcard_path: Path | None = None
+    endcard_y: int = 0
+    endcard_scale: float = 1.0
+    end_zoom: bool = False
     subtitles: bool = True
     words: list[WordToken] | None = None
     encoder: str = "auto"  # auto | nvenc | libx264
@@ -120,7 +124,6 @@ def detect_facecam_box(video_path: Path, src_w: int, src_h: int) -> tuple[int, i
             return int(found["x"]), int(found["y"]), int(found["w"]), int(found["h"])
     except Exception:
         pass
-    # Sensible default: top-left 28% webcam corner
     return 0, 0, int(src_w * 0.28), int(src_h * 0.32)
 
 
@@ -132,9 +135,17 @@ def _crop_cover(label_in: str, label_out: str, target_w: int, target_h: int) -> 
     )
 
 
+def _effective_clip_duration(total_dur: float, start: float | None, end: float | None) -> float:
+    s = max(0.0, float(start or 0.0))
+    if end is not None and end > s:
+        return min(total_dur - s, end - s) if total_dur > 0 else (end - s)
+    return max(0.0, total_dur - s)
+
+
 def render_clip(spec: ClipSpec) -> Path:
     """Render a 1080x1920 vertical clip matching the chosen Whop Content Rewards preset."""
     src_w, src_h, total_dur = probe_video(spec.input_path)
+    clip_dur = _effective_clip_duration(total_dur, spec.start, spec.end)
     spec.output_path.parent.mkdir(parents=True, exist_ok=True)
 
     use_nvenc = spec.encoder == "nvenc" or (spec.encoder == "auto" and has_nvenc())
@@ -154,7 +165,6 @@ def render_clip(spec: ClipSpec) -> Path:
         filters: list[str] = []
 
         if spec.preset == "split_kick":
-            # Top 860px facecam, 110px CTA seam bar, Bottom 950px gameplay
             if spec.cam_box == "auto":
                 cx, cy, cw, ch = detect_facecam_box(spec.input_path, src_w, src_h)
             else:
@@ -194,7 +204,6 @@ def render_clip(spec: ClipSpec) -> Path:
             sub_pos_y = 1480
 
         elif spec.preset == "podcast_split":
-            # Top 960px speaker 1 (left half), Bottom 960px speaker 2 (right half)
             b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
             b2 = _parse_box(spec.cam2_box, src_w, src_h) if spec.cam2_box else None
             x1, y1, w1, h1 = b1 or (0, 0, src_w // 2, src_h)
@@ -216,10 +225,9 @@ def render_clip(spec: ClipSpec) -> Path:
                 filters.append(f"[{cur}][{h_idx}:v]overlay=0:90[with_hook]")
                 cur = "with_hook"
 
-            sub_pos_y = 960  # right on the seam!
+            sub_pos_y = 960
 
         elif spec.preset == "dual_cam_overlay":
-            # Full-frame 9:16 scene + top-left & top-right facecams + hook + callout
             filters.append(_crop_cover("0:v", "base_scene", 1080, 1920))
             cur = "base_scene"
             b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
@@ -251,7 +259,80 @@ def render_clip(spec: ClipSpec) -> Path:
                 cur = "with_call"
             sub_pos_y = 1420
 
-        else:  # blur_badge (matches ref1_gamebucks)
+        elif spec.preset == "fanvue_blackbars":
+            # Black 1080x1920 background + centered 1080x810 wide strip + clean white top hook & bottom line
+            strip_h = 810
+            strip_y = (1920 - strip_h) // 2  # 555
+            filters.append(f"color=c=black:s=1080x1920:r={spec.fps}:d={max(1.0, clip_dur + 1.0):.3f}[bg]")
+            if spec.end_zoom and clip_dur > 4.0:
+                z_start = max(0.5, clip_dur - 3.5)
+                filters.append(
+                    f"[0:v]scale=1360:1020:force_original_aspect_ratio=increase,"
+                    f"crop=1360:1020:(iw-1360)/2:(ih-1020)/2,"
+                    f"crop='if(gte(t,{z_start:.2f}),iw/(1+0.18*min(1,(t-{z_start:.2f})/3.0)),iw)'"
+                    f":'if(gte(t,{z_start:.2f}),ih/(1+0.18*min(1,(t-{z_start:.2f})/3.0)),ih)'"
+                    f":(iw-ow)/2:(ih-oh)/2,"
+                    f"scale=1080:{strip_h},setsar=1[fg]"
+                )
+            else:
+                filters.append(_crop_cover("0:v", "fg", 1080, strip_h))
+            filters.append(f"[bg][fg]overlay=0:{strip_y}:shortest=1[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "clean" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_family="segoe", font_size=52, text_color="#FFFFFF")
+                hook_h = Image.open(hook_png).height
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                y_pos = max(140, strip_y - hook_h - 48)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}[with_hook]")
+                cur = "with_hook"
+
+            if spec.callout:
+                call_png = tmp_dir / "callout.png"
+                render_hook_card(spec.callout, call_png, style="clean", font_family="segoe", font_size=48, text_color="#FFFFFF")
+                c_idx = 1 + len(extra_inputs)
+                extra_inputs.append(call_png)
+                y_call = strip_y + strip_h + 44
+                filters.append(f"[{cur}][{c_idx}:v]overlay=0:{y_call}[with_call]")
+                cur = "with_call"
+
+            sub_pos_y = 1650
+
+        elif spec.preset == "fanvue_vs":
+            if not spec.pip_video or not spec.pip_video.exists():
+                raise ValueError("fanvue_vs requires --pip-video pointing to the second comparison clip.")
+            filters.append(f"color=c=black:s=1080x1920:r={spec.fps}:d={max(1.0, clip_dur + 1.0):.3f}[bg]")
+            filters.append(_crop_cover("0:v", "top_clip", 1080, 620))
+            p_idx = 1 + len(extra_inputs)
+            extra_inputs.append(spec.pip_video)
+            filters.append(_crop_cover(f"{p_idx}:v", "bot_clip", 1080, 620))
+            filters.append("[bg][top_clip]overlay=0:330:shortest=1[v_t]")
+            filters.append("[v_t][bot_clip]overlay=0:970:shortest=1[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "clean" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_family="segoe", font_size=48, text_color="#FFFFFF")
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                filters.append(f"[{cur}][{h_idx}:v]overlay=0:155[with_hook]")
+                cur = "with_hook"
+
+            if spec.callout:
+                call_png = tmp_dir / "callout.png"
+                render_hook_card(spec.callout, call_png, style="clean", font_family="segoe", font_size=46, text_color="#FFFFFF")
+                c_idx = 1 + len(extra_inputs)
+                extra_inputs.append(call_png)
+                filters.append(f"[{cur}][{c_idx}:v]overlay=0:1635[with_call]")
+                cur = "with_call"
+
+            sub_pos_y = 960
+
+        else:  # blur_badge
             filters.append("[0:v]split=2[bg_src][fg_src]")
             filters.append(
                 "[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,"
@@ -297,7 +378,7 @@ def render_clip(spec: ClipSpec) -> Path:
             filters.append(f"[{cur}][vlogo]overlay={xy}[with_logo]")
             cur = "with_logo"
 
-        # Word-pop ASS subtitles (copied/written into tmp_dir and loaded with bare relative filename)
+        # Word-pop ASS subtitles (written into tmp_dir and loaded with bare relative filename)
         if spec.subtitles and spec.words:
             ass_file = tmp_dir / "subs.ass"
             write_word_pop_ass(
@@ -306,7 +387,32 @@ def render_clip(spec: ClipSpec) -> Path:
                 pos_y=sub_pos_y,
                 font_size=64 if spec.preset == "podcast_split" else 68,
             )
-            filters.append(f"[{cur}]ass=subs.ass[vout]")
+            filters.append(f"[{cur}]ass=subs.ass[with_subs]")
+            cur = "with_subs"
+
+        # Optional Screen-blended end card overlaid on the last N seconds (Fanvue creatorinseconds.com requirement)
+        if spec.endcard_path and spec.endcard_path.exists():
+            _, _, ec_dur = probe_video(spec.endcard_path)
+            ec_dur = ec_dur if ec_dur > 0 else 3.0
+            end_start = max(0.0, clip_dur - ec_dur)
+            ec_w = int(round(1080 * spec.endcard_scale / 2.0) * 2)
+            ec_h = int(round(1920 * spec.endcard_scale / 2.0) * 2)
+            ec_idx = 1 + len(extra_inputs)
+            extra_inputs.append(spec.endcard_path)
+            filters.append(
+                f"[{ec_idx}:v]scale={ec_w}:{ec_h},setsar=1,format=gbrp,"
+                f"setpts=PTS-STARTPTS+{end_start:.3f}/TB[vec_scaled]"
+            )
+            filters.append(
+                f"color=c=black:s=1080x1920:r={spec.fps}:d={max(1.0, clip_dur + 1.0):.3f},format=gbrp[ec_canvas]"
+            )
+            filters.append(
+                f"[ec_canvas][vec_scaled]overlay=(W-w)/2:(H-h)/2+({spec.endcard_y}):eof_action=pass,format=gbrp[vec_full]"
+            )
+            filters.append(f"[{cur}]format=gbrp[cur_rgb]")
+            filters.append(
+                f"[cur_rgb][vec_full]blend=all_mode=screen:shortest=1:enable='gte(t,{end_start:.3f})',format=yuv420p[vout]"
+            )
             cur = "vout"
         else:
             filters.append(f"[{cur}]null[vout]")

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
 ASSETS_FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 OPENSHORTS_FONTS = Path(__file__).resolve().parent.parent / "openshorts" / "fonts"
+EMOJI_FONT_PATH = Path("C:/Windows/Fonts/seguiemj.ttf")
 
 FONT_CANDIDATES = {
     "montserrat": [
@@ -15,6 +16,11 @@ FONT_CANDIDATES = {
         OPENSHORTS_FONTS / "Montserrat-ExtraBold.ttf",
         Path("C:/Windows/Fonts/segoeuib.ttf"),
         Path("C:/Windows/Fonts/arialbd.ttf"),
+    ],
+    "segoe": [
+        Path("C:/Windows/Fonts/segoeuib.ttf"),
+        Path("C:/Windows/Fonts/arialbd.ttf"),
+        ASSETS_FONTS / "Montserrat-ExtraBold.ttf",
     ],
     "archivo": [
         ASSETS_FONTS / "ArchivoBlack-Regular.ttf",
@@ -29,6 +35,15 @@ FONT_CANDIDATES = {
     ],
 }
 
+_EMOJI_RE = re.compile(
+    "(["
+    "\U0001F300-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U0001F1E0-\U0001F1FF"
+    "\u200d\ufe0f"
+    "]+)"
+)
+
 
 def load_font(family: str = "montserrat", size: int = 52) -> ImageFont.FreeTypeFont:
     """Load the first available TrueType font for the requested family."""
@@ -38,27 +53,100 @@ def load_font(family: str = "montserrat", size: int = 52) -> ImageFont.FreeTypeF
     return ImageFont.load_default()
 
 
+def _load_emoji_font(size: int) -> ImageFont.FreeTypeFont | None:
+    if EMOJI_FONT_PATH.exists():
+        try:
+            return ImageFont.truetype(str(EMOJI_FONT_PATH), size=size)
+        except Exception:
+            return None
+    return None
+
+
+def _split_runs(text: str) -> list[tuple[str, bool]]:
+    """Split text into [(segment, is_emoji)] runs."""
+    runs: list[tuple[str, bool]] = []
+    for part in _EMOJI_RE.split(text):
+        if not part:
+            continue
+        runs.append((part, bool(_EMOJI_RE.fullmatch(part))))
+    return runs
+
+
+def _measure_mixed(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    emoji_font: ImageFont.FreeTypeFont | None,
+    stroke_width: int = 0,
+) -> tuple[int, int]:
+    total_w = 0
+    max_h = 0
+    for seg, is_em in _split_runs(text):
+        f = emoji_font if (is_em and emoji_font is not None) else font
+        sw = 0 if (is_em and emoji_font is not None) else stroke_width
+        bbox = draw.textbbox((0, 0), seg, font=f, stroke_width=sw)
+        total_w += max(0, bbox[2] - bbox[0])
+        max_h = max(max_h, bbox[3] - bbox[1])
+    if max_h == 0:
+        bbox = draw.textbbox((0, 0), "Ag", font=font)
+        max_h = bbox[3] - bbox[1]
+    return total_w, max_h
+
+
+def _draw_mixed(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    emoji_font: ImageFont.FreeTypeFont | None,
+    *,
+    fill: str,
+    stroke_width: int = 0,
+    stroke_fill: str = "#000000",
+) -> None:
+    x, y = xy
+    for seg, is_em in _split_runs(text):
+        if is_em and emoji_font is not None:
+            bbox = draw.textbbox((0, 0), seg, font=emoji_font)
+            draw.text((x, y + 2), seg, font=emoji_font, embedded_color=True)
+            x += max(0, bbox[2] - bbox[0]) + 2
+        else:
+            bbox = draw.textbbox((0, 0), seg, font=font, stroke_width=stroke_width)
+            draw.text(
+                (x, y),
+                seg,
+                font=font,
+                fill=fill,
+                stroke_width=stroke_width,
+                stroke_fill=stroke_fill,
+            )
+            x += max(0, bbox[2] - bbox[0])
+
+
 def _wrap_lines(
     draw: ImageDraw.ImageDraw,
     text: str,
     font: ImageFont.FreeTypeFont,
+    emoji_font: ImageFont.FreeTypeFont | None,
     max_width: int,
+    stroke_width: int = 0,
 ) -> list[str]:
-    """Wrap text pixel-accurately to stay inside max_width."""
-    words = text.strip().split()
-    if not words:
-        return []
+    """Wrap text pixel-accurately to stay inside max_width (respecting explicit newlines)."""
     lines: list[str] = []
-    current = words[0]
-    for word in words[1:]:
-        trial = f"{current} {word}"
-        bbox = draw.textbbox((0, 0), trial, font=font)
-        if (bbox[2] - bbox[0]) <= max_width:
-            current = trial
-        else:
-            lines.append(current)
-            current = word
-    lines.append(current)
+    for raw_para in text.strip().splitlines():
+        words = raw_para.strip().split()
+        if not words:
+            continue
+        current = words[0]
+        for word in words[1:]:
+            trial = f"{current} {word}"
+            w, _ = _measure_mixed(draw, trial, font, emoji_font, stroke_width)
+            if w <= max_width:
+                current = trial
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
     return lines
 
 
@@ -78,15 +166,17 @@ def render_hook_card(
     pad_x: int = 38,
     pad_y: int = 24,
 ) -> Path:
-    """Render a transparent PNG hook title card (pill, outline, or callout)."""
+    """Render a transparent PNG hook title card (pill, outline, callout, or clean)."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     font = load_font(font_family, font_size)
+    emoji_font = _load_emoji_font(font_size)
+    eff_stroke = 0 if style in ("pill", "clean") else stroke_width
 
     probe = Image.new("RGBA", (width, 100), (0, 0, 0, 0))
     probe_draw = ImageDraw.Draw(probe)
-    max_text_w = int(width * 0.84)
-    lines = _wrap_lines(probe_draw, text, font, max_text_w)
+    max_text_w = int(width * 0.86)
+    lines = _wrap_lines(probe_draw, text, font, emoji_font, max_text_w, eff_stroke)
     if not lines:
         img = Image.new("RGBA", (width, 20), (0, 0, 0, 0))
         img.save(out_path)
@@ -95,11 +185,11 @@ def render_hook_card(
     line_heights = []
     line_widths = []
     for line in lines:
-        bbox = probe_draw.textbbox((0, 0), line, font=font, stroke_width=0 if style == "pill" else stroke_width)
-        line_widths.append(bbox[2] - bbox[0])
-        line_heights.append(bbox[3] - bbox[1])
+        lw, lh = _measure_mixed(probe_draw, line, font, emoji_font, eff_stroke)
+        line_widths.append(lw)
+        line_heights.append(lh)
 
-    line_gap = max(10, int(font_size * 0.28))
+    line_gap = max(12, int(font_size * 0.30))
     block_w = max(line_widths)
     block_h = sum(line_heights) + line_gap * (len(lines) - 1)
 
@@ -119,19 +209,21 @@ def render_hook_card(
         cur_y = y0 + pad_y
         for line, lw, lh in zip(lines, line_widths, line_heights):
             lx = (width - lw) // 2
-            draw.text((lx, cur_y), line, font=font, fill=text_color)
+            _draw_mixed(draw, (lx, cur_y), line, font, emoji_font, fill=text_color)
             cur_y += lh + line_gap
     else:
-        fill = "#FF1E1E" if style == "callout" else "#FFFFFF"
+        fill = "#FF1E1E" if style == "callout" else ("#FFFFFF" if text_color == "#111111" else text_color)
         cur_y = 8 + pad_y // 2
         for line, lw, lh in zip(lines, line_widths, line_heights):
             lx = (width - lw) // 2
-            draw.text(
+            _draw_mixed(
+                draw,
                 (lx, cur_y),
                 line,
-                font=font,
-                fill=fill if text_color == "#111111" else text_color,
-                stroke_width=stroke_width,
+                font,
+                emoji_font,
+                fill=fill,
+                stroke_width=eff_stroke,
                 stroke_fill=stroke_color,
             )
             cur_y += lh + line_gap
@@ -167,7 +259,6 @@ def render_cta_bar(
     elif badge_text:
         badge_font = load_font("archivo", int(height * 0.48))
         bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
-        bw = bbox[2] - bbox[0]
         bh = bbox[3] - bbox[1]
         draw.text(
             (left_margin, (height - bh) // 2 - 4),

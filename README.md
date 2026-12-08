@@ -20,6 +20,8 @@ All exports are rendered at **1080×1920** with hardware **NVENC** encoding (aut
 | `blur_badge` | GTA 6 highlights & trailers | Blurred 9:16 gameplay background + sharp centered 16:9 gameplay + bold outlined top hook + optional corner campaign PNG logo & PiP reaction cam |
 | `dual_cam_overlay` | Co-stream / 2-creator GTA 6 clips | Full-frame 9:16 gameplay + top-left & top-right streamer cams + middle hook + bold bottom callout |
 | `podcast_split` | Two-speaker podcasts | 50/50 vertical speaker stack (top/bottom) with word-pop ASS captions centered on the middle seam |
+| `fanvue_blackbars` | Fanvue AI Lucia campaign | Black 9:16 canvas + centered wide clip strip + clean white top hook & bottom line + Screen-blended `creatorinseconds.com` end card on the last 3s (`--end-zoom` optional) |
+| `fanvue_vs` | GTA 6 Lucia vs AI Lucia | Split top/bottom comparison (`--input` vs `--pip-video`) + hook & bottom line + Screen-blended `creatorinseconds.com` end card on the last 3s |
 
 ---
 
@@ -42,6 +44,7 @@ Clipping/
 │   ├── start-openshorts.ps1# Launch OpenShorts API (:8000) + Vite UI (:5175)
 │   └── win_shims/          # Windows fcntl/resource compatibility shims for OpenShorts
 ├── assets/
+│   ├── endcards/           # Official campaign end cards (creatorinseconds_endcard.mp4)
 │   ├── fonts/              # Bundled display & caption fonts (Montserrat, Archivo Black, Anton, Noto Serif)
 │   └── logos/              # Drop Whop campaign / channel PNG logos here
 ├── raw/
@@ -131,6 +134,15 @@ cd E:\Clipping
   --start 310 --end 365 `
   --preset podcast_split `
   --hook "HE ACTUALLY SAID THIS..."
+
+# Fanvue AI Lucia Campaign (8-20s, Screen-blended 3s end card, checklist in .caption.txt)
+.\scripts\clip-whop.ps1 `
+  --input ".\raw\gta6\ai_lucia.mp4" `
+  --start 0 --end 12 `
+  --preset fanvue_blackbars `
+  --hook "no way people are making their own AI lucia now" `
+  --callout "people be making money off anything nowadays 😭" `
+  --end-zoom
 ```
 
 ### 4. Schedule / Publish with Postiz (Optional)

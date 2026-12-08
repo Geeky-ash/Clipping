@@ -8,8 +8,13 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 Write-Host "=== 1. Creating workspace folders ===" -ForegroundColor Cyan
-foreach ($d in @("raw\gta6", "raw\podcasts", "output\gta6", "output\podcasts", "assets\logos", "assets\fonts")) {
+foreach ($d in @("raw\gta6", "raw\podcasts", "output\gta6", "output\podcasts", "assets\logos", "assets\fonts", "assets\endcards")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $root $d) | Out-Null
+}
+if (-not (Test-Path "$root\assets\endcards\creatorinseconds_endcard.mp4")) {
+    try {
+        curl.exe -sL "https://drive.usercontent.google.com/download?id=1c9Epiu9PmPLygQAOAgPw3NCZuFVEDjGO&export=download&confirm=t" -o "$root\assets\endcards\creatorinseconds_endcard.mp4"
+    } catch { Write-Warning "Could not fetch creatorinseconds_endcard.mp4 automatically." }
 }
 
 Write-Host "=== 2. Cloning & setting up PeakCut ===" -ForegroundColor Cyan

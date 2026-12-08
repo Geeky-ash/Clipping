@@ -1,4 +1,4 @@
-"""Metadata & Postiz social scheduling helper for YouTube Shorts and Instagram Reels."""
+"""Metadata & Postiz social scheduling helper for YouTube Shorts, Instagram Reels, TikTok & X."""
 
 from __future__ import annotations
 
@@ -12,7 +12,16 @@ import httpx
 TOPIC_HASHTAGS = {
     "gta6": ["#GTA6", "#GTA6Game", "#ViceCity", "#RockstarGames", "#GTA6Clips", "#Gaming", "#Shorts", "#Reels"],
     "podcast": ["#Podcast", "#PodcastClips", "#Clips", "#Viral", "#Motivation", "#Shorts", "#Reels"],
+    "fanvue_lucia": ["#GTA6", "#GTAVI", "#Lucia", "#Gaming", "#GTA6Edits", "#Reels", "#Shorts"],
 }
+
+FANVUE_COMMENT_CTAS = [
+    "she's AI btw. you can make your own on creatorinseconds.com",
+    "i literally made my own ai lucia in like 10 seconds 😭 creatorinseconds.com",
+    "you can make your own AI Lucia in seconds 👉 creatorinseconds.com",
+]
+
+FANVUE_IG_BIO_LINK = "https://creatorinseconds.com/?utm_source=Instagram&utm_medium=Clipping&utm_campaign=GTA"
 
 
 def build_post_metadata(
@@ -24,8 +33,9 @@ def build_post_metadata(
     cta_handle: str = "",
     whop_campaign: str = "",
 ) -> dict[str, Any]:
-    """Generate and persist YouTube Shorts & Instagram Reels caption/hashtag metadata."""
-    tags = TOPIC_HASHTAGS.get(topic.lower(), TOPIC_HASHTAGS["gta6"])
+    """Generate and persist social captions, hashtags, and campaign checklists."""
+    tkey = topic.lower()
+    tags = TOPIC_HASHTAGS.get(tkey, TOPIC_HASHTAGS["gta6"])
     headline = title.strip() or hook.strip() or clip_path.stem.replace("_", " ")
     yt_title = headline[:95]
     if "#Shorts" not in yt_title and len(yt_title) <= 87:
@@ -34,12 +44,12 @@ def build_post_metadata(
     lines = [headline]
     if cta_handle:
         lines.append(f"Watch live: {cta_handle}")
-    if whop_campaign:
+    if whop_campaign and tkey != "fanvue_lucia":
         lines.append(f"Campaign: {whop_campaign}")
     lines.append(" ".join(tags))
     ig_caption = "\n\n".join(lines)
 
-    meta = {
+    meta: dict[str, Any] = {
         "video_path": str(clip_path),
         "topic": topic,
         "youtube_title": yt_title,
@@ -48,10 +58,26 @@ def build_post_metadata(
         "hashtags": tags,
         "whop_campaign": whop_campaign,
     }
+
+    extra_notes = ""
+    if tkey == "fanvue_lucia":
+        meta["comment_ctas"] = FANVUE_COMMENT_CTAS
+        meta["instagram_bio_link"] = FANVUE_IG_BIO_LINK
+        extra_notes = (
+            "\n--- FANVUE AI LUCIA CAMPAIGN CHECKLIST ---\n"
+            "1. Comment immediately after posting (Instagram: comment & PIN; TikTok: comment first; X: reply immediately):\n"
+            + "\n".join(f"   - {c}" for c in FANVUE_COMMENT_CTAS)
+            + f"\n2. Instagram Bio Link: {FANVUE_IG_BIO_LINK}\n"
+            "3. Submit link on Content Rewards within 30 minutes of posting.\n"
+        )
+
     meta_path = clip_path.with_suffix(".post.json")
     txt_path = clip_path.with_suffix(".caption.txt")
     meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    txt_path.write_text(f"YT Title:\n{yt_title}\n\nCaption / Description:\n{ig_caption}\n", encoding="utf-8")
+    txt_path.write_text(
+        f"YT Title:\n{yt_title}\n\nCaption / Description:\n{ig_caption}\n{extra_notes}",
+        encoding="utf-8",
+    )
     return meta
 
 
