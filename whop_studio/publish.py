@@ -43,10 +43,13 @@ def build_post_metadata(
         yt_title = f"{yt_title} #Shorts"
 
     lines = [headline]
-    if cta_handle:
-        lines.append(f"Watch live: {cta_handle}")
-    if whop_campaign and tkey != "fanvue_lucia":
-        lines.append(f"Campaign: {whop_campaign}")
+    if tkey == "gattouz_1win":
+        lines.append("Live on kick.com/gattouz0 | @goattouze #ad")
+    else:
+        if cta_handle:
+            lines.append(f"Watch live: {cta_handle}")
+        if whop_campaign and tkey != "fanvue_lucia":
+            lines.append(f"Campaign: {whop_campaign}")
     lines.append(" ".join(tags))
     ig_caption = "\n\n".join(lines)
 

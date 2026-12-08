@@ -85,7 +85,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{font_size},{primary_bgr},{highlight_bgr},{outline_bgr},&H80000000,-1,0,0,0,100,100,0,0,1,6,2,{alignment},50,50,{margin_v},1
+Style: Default,{font_name},{font_size},{primary_bgr},{highlight_bgr},{outline_bgr},&H80000000,-1,0,0,0,100,100,0,0,1,7,3,{alignment},50,50,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -101,7 +101,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, tok in enumerate(grp):
                 wtxt = _escape_ass(tok.word.upper() if uppercase else tok.word)
                 if j == idx:
-                    parts.append(f"{{\\c{highlight_bgr}\\fscx108\\fscy108}}{wtxt}{{\\c{primary_bgr}\\fscx100\\fscy100}}")
+                    parts.append(
+                        f"{{\\c{highlight_bgr}\\fscx120\\fscy120\\t(0,110,\\fscx104\\fscy104)}}"
+                        f"{wtxt}{{\\c{primary_bgr}\\fscx100\\fscy100}}"
+                    )
                 else:
                     parts.append(wtxt)
             line_text = " ".join(parts)

@@ -227,7 +227,18 @@ def render_clip(spec: ClipSpec) -> Path:
                     y_pos = 978 + sub_offset
                 else:
                     y_pos = max(40, 860 - hook_h + 18)
-                filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}{en}[with_hook]")
+                # Smooth slide-up + fade-in/out animation on hook overlay
+                if spec.hook_duration > 0.8:
+                    fade_out_st = max(0.3, spec.hook_duration - 0.35)
+                    filters.append(
+                        f"[{h_idx}:v]loop=loop=-1:size=1:start=0,fps={spec.fps},format=rgba,"
+                        f"fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st={fade_out_st:.2f}:d=0.35:alpha=1[vhook_anim]"
+                    )
+                    filters.append(
+                        f"[{cur}][vhook_anim]overlay=0:'{y_pos}+if(lt(t,0.35),36*(1-t/0.35),0)':shortest=1{en}[with_hook]"
+                    )
+                else:
+                    filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}{en}[with_hook]")
                 cur = "with_hook"
 
             sub_pos_y = 1540 if spec.hook_below_seam else 1480
