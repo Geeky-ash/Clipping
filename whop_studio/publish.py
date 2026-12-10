@@ -48,10 +48,11 @@ def build_post_metadata(
         lines.append("Live on kick.com/gattouz0 | @goattouze #ad")
     elif tkey == "foltyn_gta6":
         ig_caption = f"@realfoltyn {headline}\n\n{' '.join(tags)}"
-        yt_title = f"@FoltynFamily {headline}"[:95]
-        if "#Shorts" not in yt_title and len(yt_title) <= 87:
-            yt_title = f"{yt_title} #Shorts"
-        yt_desc = f"@FoltynFamily {headline}\n\n{' '.join(tags)} #Shorts"
+        raw_yt = f"@FoltynFamily {headline}"
+        if len(raw_yt) > 91:
+            raw_yt = raw_yt[:91].rsplit(" ", 1)[0]
+        yt_title = raw_yt if "#Shorts" in raw_yt else f"{raw_yt} #Shorts"
+        yt_desc = f"@FoltynFamily {headline}\n\n{' '.join(tags)}"
         tt_caption = f"@klfoltyn {headline}\n\n{' '.join(tags)}"
         meta = {
             "video_path": str(clip_path),
