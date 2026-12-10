@@ -14,6 +14,7 @@ TOPIC_HASHTAGS = {
     "podcast": ["#Podcast", "#PodcastClips", "#Clips", "#Viral", "#Motivation", "#Shorts", "#Reels"],
     "fanvue_lucia": ["#GTA6", "#GTAVI", "#Lucia", "#Gaming", "#GTA6Edits", "#Reels", "#Shorts"],
     "gattouz_1win": ["#GTA6", "#GTAVI", "#ViceCity", "#Gattouz", "#Kick", "#Gaming", "#Reels", "#ad"],
+    "foltyn_gta6": ["#GTA6", "#GTAVI", "#Foltyn", "#Gaming", "#GTA6Clips", "#GamingReels", "#Shorts"],
 }
 
 FANVUE_COMMENT_CTAS = [
@@ -45,6 +46,39 @@ def build_post_metadata(
     lines = [headline]
     if tkey == "gattouz_1win":
         lines.append("Live on kick.com/gattouz0 | @goattouze #ad")
+    elif tkey == "foltyn_gta6":
+        ig_caption = f"@realfoltyn {headline}\n\n{' '.join(tags)}"
+        yt_title = f"@FoltynFamily {headline}"[:95]
+        if "#Shorts" not in yt_title and len(yt_title) <= 87:
+            yt_title = f"{yt_title} #Shorts"
+        yt_desc = f"@FoltynFamily {headline}\n\n{' '.join(tags)} #Shorts"
+        tt_caption = f"@klfoltyn {headline}\n\n{' '.join(tags)}"
+        meta = {
+            "video_path": str(clip_path),
+            "topic": topic,
+            "instagram_caption": ig_caption,
+            "youtube_title": yt_title,
+            "youtube_description": yt_desc,
+            "tiktok_caption": tt_caption,
+            "hashtags": tags,
+            "whop_campaign": whop_campaign,
+        }
+        extra_notes = (
+            "\n--- FOLTYN GTA 6 CAMPAIGN CHECKLIST ---\n"
+            "1. FIRST LINE tag is already placed: @realfoltyn (IG) / @FoltynFamily (YT) / @klfoltyn (TT).\n"
+            "2. NO negativity toward Foltyn, NO external logos, NO Story Share / Collab posts.\n"
+            "3. Minimum 0.75% engagement required; T1 audience recommended.\n"
+        )
+        clip_path.with_suffix(".post.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        clip_path.with_suffix(".caption.txt").write_text(
+            f"=== INSTAGRAM REELS ===\n{ig_caption}\n\n"
+            f"=== YOUTUBE SHORTS TITLE ===\n{yt_title}\n\n"
+            f"=== YOUTUBE SHORTS DESCRIPTION ===\n{yt_desc}\n\n"
+            f"=== TIKTOK ===\n{tt_caption}\n"
+            f"{extra_notes}",
+            encoding="utf-8",
+        )
+        return meta
     else:
         if cta_handle:
             lines.append(f"Watch live: {cta_handle}")

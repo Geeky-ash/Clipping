@@ -23,7 +23,7 @@ DEFAULT_FANVUE_ENDCARD = ROOT_DIR / "assets" / "endcards" / "creatorinseconds_en
 class ClipSpec:
     input_path: Path
     output_path: Path
-    preset: str = "split_kick"  # split_kick | blur_badge | dual_cam_overlay | podcast_split | fanvue_blackbars | fanvue_vs
+    preset: str = "split_kick"  # split_kick | blur_badge | dual_cam_overlay | podcast_split | fanvue_blackbars | fanvue_vs | foltyn_split | foltyn_dual
     start: float | None = None
     end: float | None = None
     hook: str = ""
@@ -163,11 +163,11 @@ def render_clip(spec: ClipSpec) -> Path:
         input_args: list[str] = []
         if spec.start is not None and spec.start > 0:
             input_args += ["-ss", f"{spec.start:.3f}"]
-        input_args += ["-i", str(spec.input_path)]
         if spec.end is not None and spec.end > 0:
             dur = spec.end - (spec.start or 0.0)
             if dur > 0:
                 input_args += ["-t", f"{dur:.3f}"]
+        input_args += ["-i", str(spec.input_path)]
 
         extra_inputs: list[Path] = []
         filters: list[str] = []
@@ -242,6 +242,61 @@ def render_clip(spec: ClipSpec) -> Path:
                 cur = "with_hook"
 
             sub_pos_y = 1540 if spec.hook_below_seam else 1480
+
+        elif spec.preset in ("foltyn_split", "foltyn_dual"):
+            # Clean logo-free 1080x1920 layout: top 800px facecam(s), 6px dark divider, bottom 1114px GTA 6 gameplay
+            top_h = 800
+            div_h = 6
+            bot_h = 1920 - top_h - div_h  # 1114
+            b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else (28, 28, 404, 328)
+            x1, y1, w1, h1 = b1
+
+            if spec.preset == "foltyn_dual":
+                b2 = _parse_box(spec.cam2_box, src_w, src_h) if spec.cam2_box else (1488, 28, 404, 328)
+                x2, y2, w2, h2 = b2
+                filters.append("[0:v]split=3[vcam1_src][vcam2_src][vgame_src]")
+                filters.append(f"[vcam1_src]crop={w1}:{h1}:{x1}:{y1}[vcam1_c]")
+                filters.append(f"[vcam2_src]crop={w2}:{h2}:{x2}:{y2}[vcam2_c]")
+                filters.append(_crop_cover("vcam1_c", "vcam1", 540, top_h))
+                filters.append(_crop_cover("vcam2_c", "vcam2", 540, top_h))
+                filters.append("[vcam1][vcam2]hstack=inputs=2[vcam]")
+                default_gbox = (448, 0, 1024, src_h)
+            else:
+                filters.append("[0:v]split=2[vcam_src][vgame_src]")
+                filters.append(f"[vcam_src]crop={w1}:{h1}:{x1}:{y1}[vcam_c]")
+                filters.append(_crop_cover("vcam_c", "vcam", 1080, top_h))
+                default_gbox = (448, 0, 1280, src_h)
+
+            gbox = _parse_box(spec.game_box, src_w, src_h) if spec.game_box else default_gbox
+            gx, gy, gw, gh = gbox
+            filters.append(f"[vgame_src]crop={gw}:{gh}:{gx}:{gy}[vgame_c]")
+            filters.append(_crop_cover("vgame_c", "vgame", 1080, bot_h))
+            filters.append(f"color=c=#0D0D12:s=1080x{div_h}:r={spec.fps}:d={max(1.0, clip_dur + 1.0):.3f}[vdiv]")
+            filters.append("[vcam][vdiv][vgame]vstack=inputs=3:shortest=1[base]")
+            cur = "base"
+
+            if spec.hook:
+                hook_png = tmp_dir / "hook.png"
+                hstyle = "outline" if spec.hook_style == "auto" else spec.hook_style
+                render_hook_card(spec.hook, hook_png, style=hstyle, font_size=40, stroke_width=7)
+                h_idx = 1 + len(extra_inputs)
+                extra_inputs.append(hook_png)
+                y_pos = top_h + div_h + 18
+                en = f":enable='lte(t,{spec.hook_duration:.2f})'" if spec.hook_duration > 0 else ""
+                if spec.hook_duration > 0.8:
+                    fade_out_st = max(0.3, spec.hook_duration - 0.35)
+                    filters.append(
+                        f"[{h_idx}:v]loop=loop=-1:size=1:start=0,fps={spec.fps},format=rgba,"
+                        f"fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st={fade_out_st:.2f}:d=0.35:alpha=1[vhook_anim]"
+                    )
+                    filters.append(
+                        f"[{cur}][vhook_anim]overlay=0:'{y_pos}+if(lt(t,0.35),36*(1-t/0.35),0)':shortest=1{en}[with_hook]"
+                    )
+                else:
+                    filters.append(f"[{cur}][{h_idx}:v]overlay=0:{y_pos}{en}[with_hook]")
+                cur = "with_hook"
+
+            sub_pos_y = 1490
 
         elif spec.preset == "podcast_split":
             b1 = _parse_box(spec.cam_box, src_w, src_h) if spec.cam_box != "auto" else None
@@ -489,6 +544,8 @@ def render_clip(spec: ClipSpec) -> Path:
                 af_parts.append(f"volume={spec.audio_gain_db:+.1f}dB")
             af_parts.append("alimiter=limit=0.95")
             cmd += ["-af", ",".join(af_parts)]
+        if clip_dur > 0:
+            cmd += ["-t", f"{clip_dur:.3f}"]
         cmd += ["-movflags", "+faststart", str(spec.output_path)]
         subprocess.run(cmd, cwd=str(tmp_dir), check=True)
 

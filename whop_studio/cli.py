@@ -32,13 +32,14 @@ def main() -> None:
     parser.add_argument(
         "--preset",
         default="split_kick",
-        choices=["split_kick", "blur_badge", "dual_cam_overlay", "podcast_split", "fanvue_blackbars", "fanvue_vs"],
+        choices=["split_kick", "blur_badge", "dual_cam_overlay", "podcast_split", "fanvue_blackbars", "fanvue_vs", "foltyn_split", "foltyn_dual"],
         help="Visual layout preset",
     )
-    parser.add_argument("--topic", default="gta6", choices=["gta6", "podcast", "fanvue_lucia", "gattouz_1win"], help="Content category")
+    parser.add_argument("--topic", default="gta6", choices=["gta6", "podcast", "fanvue_lucia", "gattouz_1win", "foltyn_gta6"], help="Content category")
     parser.add_argument("--start", type=float, default=None, help="Clip start time in seconds")
     parser.add_argument("--end", type=float, default=None, help="Clip end time in seconds")
     parser.add_argument("--hook", default="", help="Hook headline text overlay")
+    parser.add_argument("--title", default="", help="Optional custom post headline/caption text (separate from on-screen hook)")
     parser.add_argument("--subhook", default="", help="Optional outlined reaction line above the pill hook (with --hook-below-seam)")
     parser.add_argument("--hook-below-seam", action="store_true", help="Place hook below the CTA seam bar so top webcam/1WIN branding is 100% unobstructed")
     parser.add_argument("--hook-duration", type=float, default=0.0, help="Show hook only for first N seconds (0 = full clip)")
@@ -150,6 +151,7 @@ def main() -> None:
         out_path,
         topic=args.topic,
         hook=args.hook,
+        title=args.title,
         cta_handle=args.cta_handle,
         whop_campaign=args.whop_campaign or ("Fanvue AI Lucia" if is_fanvue else ""),
     )
